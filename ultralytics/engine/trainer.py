@@ -38,8 +38,7 @@ from ultralytics.utils import (
     emojis,
 )
 
-from ultralytics.utils import IterableSimpleNamespace
-from ultralytics.utils.AddLoss import get_fpn_features, Distill_LogitLoss, de_parallel, get_channels, FeatureLoss
+from ultralytics.utils.AddLoss import Distill_LogitLoss, FeatureLoss, capture_fpn_features, de_parallel, get_channels, get_fpn_features
 from ultralytics.utils.autobatch import check_train_batch_size
 from ultralytics.utils.checks import check_amp, check_file, check_imgsz, check_model_file_from_stem, print_args
 from ultralytics.utils.dist import ddp_cleanup, generate_ddp_command
@@ -103,6 +102,12 @@ class BaseTrainer:
             overrides (dict, optional): Configuration overrides. Defaults to None.
             _callbacks (list, optional): List of callback functions. Defaults to None.
         """
+        overrides = dict(overrides or {})
+        teacher = overrides.get("model_t")
+        self.model_t = teacher if isinstance(teacher, nn.Module) else None
+        if self.model_t is not None:
+            # Keep live modules out of YAML, checkpoints and DDP launcher arguments.
+            overrides["model_t"] = getattr(self.model_t, "pt_path", None)
         self.args = get_cfg(cfg, overrides)
         self.check_resume(overrides)
         self.device = select_device(self.args.device, self.args.batch)
@@ -158,8 +163,7 @@ class BaseTrainer:
         self.featureloss = 0
         self.logitloss = 0
         self.teacherloss = 0
-        self.distillloss =None
-        self.model_t = overrides.get("model_t", None)
+        self.distillloss = None
         self.distill_feat_type = "cwd"  # "cwd","mgd","mimic"
         self.distillonline = False  # False or True
         self.logit_loss = False # False or True
@@ -253,10 +257,16 @@ class BaseTrainer:
         ckpt = self.setup_model()
         self.model = self.model.to(self.device)
 
+        if self.model_t is None and self.args.model_t:
+            self.model_t, _ = attempt_load_one_weight(self.args.model_t, device=self.device)
         if self.model_t is not None:
-            for k, v in self.model_t.model.named_parameters():
-                v.requires_grad = True
-            self.model_t = self.model_t.to(self.device)
+            self.model_t = de_parallel(self.model_t).to(self.device).eval().requires_grad_(self.distillonline)
+            self.model_t.model[-1].set_Distillation = True
+            self.distillloss = FeatureLoss(
+                get_channels(self.model, self.distill_layers),
+                get_channels(self.model_t, self.distill_layers),
+                distiller=self.distill_feat_type,
+            ).to(self.device)
 
         self.set_model_attributes()
 
@@ -295,23 +305,12 @@ class BaseTrainer:
         self.scaler = (
             torch.amp.GradScaler("cuda", enabled=self.amp) if TORCH_2_4 else torch.cuda.amp.GradScaler(enabled=self.amp)
         )
-        # if world_size > 1:
-        #     self.model = nn.parallel.DistributedDataParallel(self.model, device_ids=[RANK], find_unused_parameters=True)
-        #
-        # if self.model_t is not None:
-        #     self.model_t = nn.parallel.DistributedDataParallel(self.model_t, device_ids=[RANK])
         if world_size > 1:
-            self.model = nn.parallel.DistributedDataParallel(
-                self.model,
-                device_ids=[RANK],
-                find_unused_parameters=True
-            )
-
-            if self.model_t is not None:
-                self.model_t = nn.parallel.DistributedDataParallel(
-                    self.model_t,
-                    device_ids=[RANK]
-                )
+            self.model = nn.parallel.DistributedDataParallel(self.model, device_ids=[RANK], find_unused_parameters=True)
+            if self.distillloss is not None:
+                self.distillloss = nn.parallel.DistributedDataParallel(self.distillloss, device_ids=[RANK])
+            if self.model_t is not None and self.distillonline:
+                self.model_t = nn.parallel.DistributedDataParallel(self.model_t, device_ids=[RANK])
 
         # Check imgsz
         gs = max(int(self.model.stride.max() if hasattr(self.model, "stride") else 32), 32)  # grid size (max stride)
@@ -372,13 +371,6 @@ class BaseTrainer:
 
     def _do_train(self, world_size=1):
         """Train the model with the specified world size."""
-        self.model = de_parallel(self.model)
-        if self.model_t is not None:
-            self.model_t = de_parallel(self.model_t)
-            self.channels_s = get_channels(self.model,self.distill_layers)
-            self.channels_t = get_channels(self.model_t,self.distill_layers)
-            self.distillloss = FeatureLoss(channels_s=self.channels_s, channels_t=self.channels_t, distiller= self.distill_feat_type)
-
         if world_size > 1:
             self._setup_ddp(world_size)
         self._setup_train(world_size)
@@ -442,52 +434,17 @@ class BaseTrainer:
                 # Forward
                 with autocast(self.amp):
                     batch = self.preprocess_batch(batch)
-                    loss, self.loss_items = self.model(batch)
-                    self.loss = loss.sum()
-
-                    pred_s= self.model(batch['img'])
-                    stu_features = get_fpn_features(batch['img'], self.model,fpn_layers=self.distill_layers)
-
+                    if self.model_t is None:
+                        loss, self.loss_items = self.model(batch)
+                        self.loss = loss.sum()
+                    else:
+                        weight = 1 - 0.9 * (1 - math.cos(i * math.pi / len(self.train_loader))) / 2
+                        self.loss, self.loss_items = self._distillation_loss(batch, weight)
                     if RANK != -1:
                         self.loss *= world_size
                     self.tloss = (
                         (self.tloss * i + self.loss_items) / (i + 1) if self.tloss is not None else self.loss_items
                     )
-
-                    #kd------------
-                    if self.model_t is not None:
-                        distill_weight = ((1 - math.cos(i * math.pi / len(self.train_loader))) / 2) * (0.1 - 1) + 1
-                        with torch.no_grad():
-                            pred_t_offline = self.model_t(batch['img'])
-                            tea_features = get_fpn_features(batch['img'], self.model_t,
-                                                            fpn_layers=self.distill_layers)  # forward
-                            self.featureloss = self.distillloss(stu_features, tea_features) * distill_weight
-                            self.loss += self.featureloss
-
-                        if self.distillonline:
-                            self.model_t.train()
-                            pred_t_online = self.model_t(batch['img'])
-                            for p in pred_t_online:
-                                p = p.detach()
-                            if i == 0 and epoch == 0:
-                                self.model_t.args["box"] = self.model.args.box
-                                self.model_t.args["cls"] = self.model.args.cls
-                                self.model_t.args["dfl"] = self.model.args.dfl
-                                self.model_t.args = IterableSimpleNamespace(**self.model_t.args)
-                            self.teacherloss, _ = self.model_t(batch, pred_t_online)
-
-                            if RANK != -1:
-                                self.teacherloss *= world_size
-                            self.loss += self.teacherloss
-
-                        if self.logit_loss:
-                            if not self.distillonline:
-                                distill_logit = Distill_LogitLoss(pred_s, pred_t_offline)
-                            else:
-                                distill_logit = Distill_LogitLoss(pred_s, pred_t_online)
-                            self.logitloss = distill_logit()
-                            self.loss += self.logitloss
-
 
                 # Backward
                 self.scaler.scale(self.loss).backward()
@@ -633,6 +590,41 @@ class BaseTrainer:
 
         return pd.read_csv(self.csv).to_dict(orient="list")
 
+    def _distillation_loss(self, batch, weight):
+        """Combine supervision and CWD using activations from the student's detection forward pass."""
+        layers = self.distill_layers + [-1] if self.logit_loss else self.distill_layers
+        with capture_fpn_features(self.model, layers) as student_features:
+            detection_loss, items = self.model(batch)
+        if self.logit_loss:
+            student_predictions = student_features.pop()
+
+        teacher = self.model_t
+        teacher.eval()
+        with torch.no_grad():
+            if self.logit_loss and not self.distillonline:
+                with capture_fpn_features(teacher, self.distill_layers) as teacher_features:
+                    teacher_predictions = teacher(batch["img"])
+                if isinstance(teacher_predictions, tuple):
+                    teacher_predictions = teacher_predictions[1]  # raw head outputs in evaluation mode
+            else:
+                teacher_features = get_fpn_features(batch["img"], teacher, self.distill_layers)
+
+        feature_loss = self.distillloss(student_features, teacher_features) * weight
+        self.featureloss = feature_loss.detach()
+        total = detection_loss.sum() + feature_loss
+        if self.distillonline:
+            teacher.train()
+            de_parallel(teacher).args = self.args
+            teacher_predictions = teacher(batch["img"])
+            teacher_loss, _ = teacher(batch, teacher_predictions)
+            self.teacherloss = teacher_loss.sum().detach()
+            total = total + teacher_loss.sum()
+        if self.logit_loss:
+            logit_loss = Distill_LogitLoss(student_predictions, [p.detach() for p in teacher_predictions])()
+            self.logitloss = logit_loss.detach()
+            total = total + logit_loss
+        return total, items
+
     def _model_train(self):
         """Set model in training mode."""
         self.model.train()
@@ -654,6 +646,7 @@ class BaseTrainer:
                 "model": None,  # resume and final checkpoints derive from EMA
                 "ema": deepcopy(self.ema.ema).half(),
                 "updates": self.ema.updates,
+                "distillloss": de_parallel(self.distillloss).state_dict() if self.distillloss is not None else None,
                 "optimizer": convert_optimizer_state_dict_to_fp16(deepcopy(self.optimizer.state_dict())),
                 "train_args": vars(self.args),  # save as dict
                 "train_metrics": {**self.metrics, **{"fitness": self.fitness}},
@@ -868,6 +861,8 @@ class BaseTrainer:
             return
         best_fitness = 0.0
         start_epoch = ckpt.get("epoch", -1) + 1
+        if self.distillloss is not None and ckpt.get("distillloss") is not None:
+            de_parallel(self.distillloss).load_state_dict(ckpt["distillloss"])
         if ckpt.get("optimizer", None) is not None:
             self.optimizer.load_state_dict(ckpt["optimizer"])  # optimizer
             best_fitness = ckpt["best_fitness"]
@@ -953,10 +948,9 @@ class BaseTrainer:
                 # print(v)
                 if hasattr(v, 'bias') and isinstance(v.bias, nn.Parameter):  # bias (no decay)
                     g[2].append(v.bias)
-                if isinstance(v, bn) or 'bn' in k:  # weight (no decay)
-                    g[1].append(v.weight)
-                elif hasattr(v, 'weight') and isinstance(v.weight, nn.Parameter):  # weight (with decay)
-                    g[0].append(v.weight)
+                if isinstance(getattr(v, "weight", None), nn.Parameter):
+                    group = g[1] if isinstance(v, bn) or "bn" in k else g[0]
+                    group.append(v.weight)
 
         optimizers = {"Adam", "Adamax", "AdamW", "NAdam", "RAdam", "RMSProp", "SGD", "auto"}
         name = {x.lower(): x for x in optimizers}.get(name.lower())

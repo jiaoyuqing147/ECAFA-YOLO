@@ -1,3 +1,5 @@
+from contextlib import ExitStack, contextmanager
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -16,7 +18,6 @@ def de_parallel(model):
 class MimicLoss(nn.Module):
     def __init__(self, channels_s, channels_t):
         super(MimicLoss, self).__init__()
-        device = 'cuda' if torch.cuda.is_available() else 'cpu'
         self.mse = nn.MSELoss()
 
     def forward(self, y_s, y_t):
@@ -82,16 +83,15 @@ class CWDLoss(nn.Module):
 class MGDLoss(nn.Module):
     def __init__(self, channels_s, channels_t, alpha_mgd=0.00002, lambda_mgd=0.65):
         super(MGDLoss, self).__init__()
-        device = 'cuda' if torch.cuda.is_available() else 'cpu'
         self.alpha_mgd = alpha_mgd
         self.lambda_mgd = lambda_mgd
 
-        self.generation = [
+        self.generation = nn.ModuleList([
             nn.Sequential(
                 nn.Conv2d(channel, channel, kernel_size=3, padding=1),
                 nn.ReLU(inplace=True),
-                nn.Conv2d(channel, channel, kernel_size=3, padding=1)).to(device) for channel in channels_t
-        ]
+                nn.Conv2d(channel, channel, kernel_size=3, padding=1)) for channel in channels_t
+        ])
 
     def forward(self, y_s, y_t):
         """Forward computation.
@@ -127,10 +127,9 @@ class MGDLoss(nn.Module):
 
 class Distill_LogitLoss:
     def __init__(self, p, t_p, alpha=0.25):
-        t_ft = torch.cuda.FloatTensor if t_p[0].is_cuda else torch.Tensor
         self.p = p
         self.t_p = t_p
-        self.logit_loss = t_ft([0])
+        self.logit_loss = p[0].new_zeros(1)
         self.DLogitLoss = nn.MSELoss(reduction="none")
         self.bs = p[0].shape[0]
         self.alpha = alpha
@@ -144,54 +143,58 @@ class Distill_LogitLoss:
         return self.logit_loss[0] * self.alpha
 
 
-def get_fpn_features(x, model, fpn_layers=[15, 18, 21]):
-    y, fpn_feats = [], []
-    with torch.no_grad():
-        model = de_parallel(model)
-        module_list = model.model[:-1] if hasattr(model, "model") else model[:-1]
-        for m in module_list:
-            # if not from previous layer
-            if m.f != -1:
-                x = y[m.f] if isinstance(m.f, int) else [x if j == -1 else y[j] for j in m.f]  # from earlier layers
-            x = m(x)
-            y.append(x if m.i in model.save else None)  # save output
-            if m.i in fpn_layers:
-                fpn_feats.append(x)
-    return fpn_feats
+@contextmanager
+def capture_fpn_features(model, fpn_layers):
+    """Capture activations from the normal forward pass, preserving the caller's autograd context."""
+    features = []
+    layers = de_parallel(model).model
+    with ExitStack() as hooks:
+        for i in fpn_layers:
+            hook = layers[i].register_forward_hook(lambda module, inputs, output: features.append(output))
+            hooks.callback(hook.remove)
+        yield features
 
 
-def get_channels(model, fpn_layers=[15, 18, 21]):
-    y, out_channels = [], []
+def get_fpn_features(x, model, fpn_layers=(15, 18, 21)):
+    """Run the feature extractor without the detection head."""
+    model = de_parallel(model)
+    saved, features = [], []
+    for layer in model.model[:-1]:
+        if layer.f != -1:
+            x = saved[layer.f] if isinstance(layer.f, int) else [x if j == -1 else saved[j] for j in layer.f]
+        x = layer(x)
+        saved.append(x if layer.i in model.save else None)
+        if layer.i in fpn_layers:
+            features.append(x)
+    return features
+
+
+@torch.no_grad()
+def get_channels(model, fpn_layers=(15, 18, 21)):
+    """Probe feature shapes without updating BatchNorm statistics."""
     p = next(model.parameters())
-    x = torch.zeros((1, 3, 64, 64), device=p.device)
-    with torch.no_grad():
-        model = de_parallel(model)
-        module_list = model.model[:-1] if hasattr(model, "model") else model[:-1]
-
-        for m in module_list:
-            # if not from previous layer
-            if m.f != -1:
-                x = y[m.f] if isinstance(m.f, int) else [x if j == -1 else y[j] for j in m.f]  # from earlier layers
-            x = m(x)
-            y.append(x if m.i in model.save else None)  # save output
-            if m.i in fpn_layers:
-                out_channels.append(x.shape[1])
-    return out_channels
+    modes = [(module, module.training) for module in model.modules()]
+    try:
+        model.eval()
+        sample = p.new_zeros((1, 3, 64, 64))
+        return [feat.shape[1] for feat in get_fpn_features(sample, model, fpn_layers)]
+    finally:
+        for module, mode in modes:
+            module.training = mode
 
 
 class FeatureLoss(nn.Module):
     def __init__(self, channels_s, channels_t, distiller='cwd'):
         super(FeatureLoss, self).__init__()
 
-        device = 'cuda' if torch.cuda.is_available() else 'cpu'
         self.align_module = nn.ModuleList([
-            nn.Conv2d(channel, tea_channel, kernel_size=1, stride=1, padding=0).to(device)
+            nn.Conv2d(channel, tea_channel, kernel_size=1, stride=1, padding=0)
             for channel, tea_channel in zip(channels_s, channels_t)
         ])
-        self.norm = [
-            nn.BatchNorm2d(tea_channel, affine=False).to(device)
+        self.norm = nn.ModuleList([
+            nn.BatchNorm2d(tea_channel, affine=False)
             for tea_channel in channels_t
-        ]
+        ])
 
         if distiller == 'mimic':
             self.feature_loss = MimicLoss(channels_s, channels_t)

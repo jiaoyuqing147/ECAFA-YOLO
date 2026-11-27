@@ -228,7 +228,9 @@ No pretrained ECAFA-YOLO weights are automatically downloaded by these scripts.
 
 ## Knowledge distillation
 
-Use `train_distill.py` on either dataset. This is a command-line version of the existing `train_distillation_GTSDB.py` workflow: it loads the teacher, sets `set_Distillation = True` on its detection head, loads the student, and passes `model_t=teacher.model` to `student.train()`. It uses the repository's existing distillation implementation.
+Use `train_distill.py` on either dataset. The teacher stays frozen in evaluation mode. The student receives gradients from both the detection loss and the channel-wise distillation loss at the eight selected feature layers.
+
+In the earlier trainer, gradient tracking was disabled for the student features and the feature loss. For comparisons of the corrected method across seeds, train each run with this version. Keep the teacher and initial student checkpoints fixed, set `--seed` to 0, 1, or 42, and use a distinct `--name` for each run. This measures variation during the distillation stage.
 
 First train a teacher and a student on the same prepared dataset and class mapping. The intended pair is ECAFA-YOLO-x as teacher and ECAFA-YOLO-n as student.
 

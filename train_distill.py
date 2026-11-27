@@ -16,6 +16,7 @@ def parse_args():
     parser.add_argument("--batch", type=int, default=16)
     parser.add_argument("--device", default="0", help="One GPU index (e.g. 0 or 1), or cpu")
     parser.add_argument("--workers", type=int, default=16)
+    parser.add_argument("--seed", type=int, default=0, help="Random seed for the distillation stage")
     parser.add_argument("--patience", type=int, default=50)
     parser.add_argument("--optimizer", default="SGD")
     parser.add_argument("--lr0", type=float, default=0.01)
@@ -45,15 +46,12 @@ def main():
         raise ValueError("Use a student YAML with --scale, or a .pt checkpoint without --scale")
 
     from ultralytics import YOLO
-    teacher = YOLO(str(args.teacher.resolve()), task="detect")
-    teacher.model.model[-1].set_Distillation = True
     student = YOLO(str(student_path), task="detect")
-    # Use the same teacher hand-off as train_distillation_GTSDB.py.
     student.train(
-        data=str(args.data.resolve()), model_t=teacher.model,
+        data=str(args.data.resolve()), model_t=str(args.teacher.resolve()),
         epochs=args.epochs, imgsz=args.imgsz, batch=args.batch,
         device=args.device, workers=args.workers, patience=args.patience,
-        optimizer=args.optimizer, lr0=args.lr0,
+        optimizer=args.optimizer, lr0=args.lr0, seed=args.seed,
         cache=False, amp=not args.no_amp, project=args.project, name=args.name,
         single_cls=False, close_mosaic=10,
     )
