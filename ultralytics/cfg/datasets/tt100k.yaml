@@ -1,7 +1,11 @@
-train: datasets/tt100k/train
-val: datasets/tt100k/test
-test: datasets/tt100k/val
+# Set path to the prepared dataset root, e.g. an absolute path to yolojack.
+path: tt100k  # under the Ultralytics datasets_dir
+train: images/train  # 4,838 images
+val: images/val      # 3,014 images from the official test set
+test: images/test    # 1,191 images held out from the official training set
 
+# prepare_tt100k.py writes this layout. For older copies with 3,014 images in
+# test and 1,191 in val, swap val and test under both images/ and labels/.
 
 nc: 130  # 类别数量
 
