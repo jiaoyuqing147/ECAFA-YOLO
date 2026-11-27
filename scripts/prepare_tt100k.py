@@ -5,11 +5,10 @@ Classes absent from either partition are removed, IDs are remapped in the
 original `types` order, and images with no remaining boxes are omitted.
 The SAME class mapping is applied to the official test subset.
 
-The historical val/test exchange is already applied to the output:
+The image and label directories use the following splits:
   train = 80% partition of official train
   val   = filtered official test
   test  = 20% held-out partition of official train
-Do not swap the generated folders or YAML entries again.
 """
 
 import argparse
@@ -19,8 +18,6 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUTPUT = PROJECT_ROOT / "datasets" / "tt100k"
-# New output -> folders in the author's existing prepared dataset.
-EXISTING_FOLDER_MAPPING = {"train": "train", "test": "val", "val": "test"}
 
 
 def parse_args():
@@ -70,8 +67,8 @@ def build_split(annotation):
     remap = {name: i for i, name in enumerate(selected_names)}
     final = {
         "train": [records[i] for i in train_indices],
-        "val": subsets["test"],  # Existing test folder -> final val folder.
-        "test": [records[i] for i in holdout_indices],  # Existing val folder -> final test folder.
+        "val": subsets["test"],
+        "test": [records[i] for i in holdout_indices],
     }
     return selected_names, remap, final
 
@@ -95,7 +92,7 @@ def prepare(source, output=DEFAULT_OUTPUT, annotations=None):
                     raise FileNotFoundError(image_path)
     output.mkdir(parents=True, exist_ok=True)
     summary = {"dataset": "TT100K", "classes": len(names), "val_test_exchange_applied": True,
-               "output_to_existing_folder": EXISTING_FOLDER_MAPPING, "splits": {}}
+               "output_to_existing_folder": {split: split for split in splits}, "splits": {}}
     for split, items in splits.items():
         image_dir, label_dir = output / "images" / split, output / "labels" / split
         image_dir.mkdir(parents=True)
