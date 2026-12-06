@@ -10,6 +10,7 @@ from pathlib import Path
 import torch
 import torch.nn as nn
 from ultralytics.nn.ECAFA_modules import *
+from ultralytics.nn.ECAFA_modules.EASFFHead import Conv as EASFFConv
 from ultralytics.nn.autobackend import check_class_names
 from ultralytics.nn.modules import (
     AIFI,
@@ -205,8 +206,17 @@ class BaseModel(torch.nn.Module):
         Returns:
             (torch.nn.Module): The fused model is returned.
         """
-        if not self.is_fused():
+        if not self.is_fused() or any(
+            (isinstance(m, RepVGG) and hasattr(m, "rbr_dense")) or (isinstance(m, EASFFConv) and hasattr(m, "bn"))
+            for m in self.model.modules()
+        ):
             for m in self.model.modules():
+                if isinstance(m, (CAFA, RepVGG)):
+                    m.fuse()
+                if isinstance(m, EASFFConv) and hasattr(m, "bn"):
+                    m.conv = nn.utils.fuse_conv_bn_eval(m.conv.eval(), m.bn.eval()).requires_grad_(False)
+                    del m.bn
+                    m.forward = m.forward_fuse
                 if isinstance(m, (Conv, Conv2, DWConv)) and hasattr(m, "bn"):
                     if isinstance(m, Conv2):
                         m.fuse_convs()

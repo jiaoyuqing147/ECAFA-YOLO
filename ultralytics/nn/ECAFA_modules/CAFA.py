@@ -45,7 +45,22 @@ class RepVGG(nn.Module):
         self.act = nn.SiLU()
 
     def forward(self, x):
+        if hasattr(self, "reparam"):
+            return self.act(self.reparam(x))
         return self.act(self.rbr_dense(x) + self.rbr_1x1(x))
+
+    @torch.no_grad()
+    def fuse(self):
+        """Fold the two eval-mode branches into a single convolution before SiLU."""
+        if hasattr(self, "reparam"):
+            return
+        spatial = nn.utils.fuse_conv_bn_eval(self.rbr_dense[0].eval(), self.rbr_dense[1].eval())
+        pointwise = nn.utils.fuse_conv_bn_eval(self.rbr_1x1[0].eval(), self.rbr_1x1[1].eval())
+        center = spatial.kernel_size[0] // 2
+        spatial.weight[:, :, center, center].add_(pointwise.weight[:, :, 0, 0])
+        spatial.bias.add_(pointwise.bias)
+        self.reparam = spatial.requires_grad_(False)
+        del self.rbr_dense, self.rbr_1x1
 
 
 # -----------------------------
@@ -85,14 +100,21 @@ class OESRInterleave(nn.Module):
 # ⭐ 目标类：CAFA
 # -----------------------------
 class CAFA(nn.Module):
-    def __init__(self, c1, c2, n=1, se=False, e=0.5):
+    def __init__(self, c1, c2, n=1, se=False, e=0.5, input_ratio=1.0):
         super().__init__()
         n_ = max(n // 2, 1)
         c_ = make_divisible(int(c1 * e), 8)
 
         assert c_ % 2 == 0
 
-        self.conv1 = RepVGG(c1, c_)
+        if not 0 < input_ratio <= 1:
+            raise ValueError("CAFA input_ratio must be in (0, 1].")
+        input_channels = c1
+        if input_ratio < 1:
+            input_channels = min(c1, make_divisible(int(c1 * input_ratio), 8))
+            input_channels = max(1, input_channels)
+            self.input_projection = nn.Conv2d(c1, input_channels, 1, bias=False)
+        self.conv1 = RepVGG(input_channels, c_)
 
         self.oesr1 = nn.Sequential(*[
             OESRInterleave(c_, c_, 'odd_keep') for _ in range(n_)
@@ -106,13 +128,43 @@ class CAFA(nn.Module):
         self.se = SEBlock(c2) if se else nn.Identity()
 
     def forward(self, x):
+        if hasattr(self, "input_projection"):
+            x = self.input_projection(x)
         x1 = self.conv1(x)
+        if hasattr(self, "even_transform"):
+            even = self.even_transform(x1[:, 1::2])
+            odd = self.odd_transform(x1[:, 0::2])
+            return self.se(self.conv3(torch.cat((x1, even, odd), dim=1)))
         x2 = self.oesr1(x1)
         x3 = self.oesr2(x2)
 
         out = torch.cat((x1, x2, x3), dim=1)
         out = self.conv3(out)
         return self.se(out)
+
+    @torch.no_grad()
+    def fuse(self):
+        """Merge convolution branches and remove repeated inputs to the final convolution for inference."""
+        for module in self.modules():
+            if isinstance(module, RepVGG):
+                module.fuse()
+
+        if not hasattr(self, "oesr1") or len(self.oesr1) != 1 or len(self.oesr2) != 1:
+            return
+
+        # x1 interleaves (odd, even); x2 interleaves (odd, T_even); x3 interleaves (T_even, T_odd).
+        # Add the filters on identical inputs before dropping the two redundant half-channel groups.
+        projection = self.conv3.reparam
+        base, first, second = projection.weight.chunk(3, dim=1)
+        base = base.clone()
+        base[:, 0::2].add_(first[:, 0::2])
+        compact = torch.cat((base, first[:, 1::2] + second[:, 0::2], second[:, 1::2]), dim=1)
+        projection.weight = nn.Parameter(compact, requires_grad=False)
+        projection.in_channels = compact.shape[1]
+
+        self.even_transform = self.oesr1[0].repconv
+        self.odd_transform = self.oesr2[0].repconv
+        del self.oesr1, self.oesr2
 
 
 # -----------------------------
