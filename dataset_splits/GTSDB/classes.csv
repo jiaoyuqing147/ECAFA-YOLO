@@ -1,0 +1,44 @@
+yolo_class_id,source_class_id,class_name
+0,0,speed limit 20
+1,1,speed limit 30
+2,2,speed limit 50
+3,3,speed limit 60
+4,4,speed limit 70
+5,5,speed limit 80
+6,6,restriction ends 80
+7,7,speed limit 100
+8,8,speed limit 120
+9,9,no overtaking
+10,10,no overtaking (trucks)
+11,11,priority at next intersection
+12,12,priority road
+13,13,give way
+14,14,stop
+15,15,no traffic both ways
+16,16,no trucks
+17,17,no entry
+18,18,danger
+19,19,bend left
+20,20,bend right
+21,21,bend
+22,22,uneven road
+23,23,slippery road
+24,24,road narrows
+25,25,construction
+26,26,traffic signal
+27,27,pedestrian crossing
+28,28,school crossing
+29,29,cycles crossing
+30,30,snow
+31,31,animals
+32,32,restriction ends
+33,33,go right
+34,34,go left
+35,35,go straight
+36,36,go right or straight
+37,37,go left or straight
+38,38,keep right
+39,39,keep left
+40,40,roundabout
+41,41,restriction ends (overtaking)
+42,42,restriction ends (overtaking trucks)
