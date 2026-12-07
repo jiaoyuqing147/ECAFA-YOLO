@@ -1,8 +1,7 @@
-# Set path to the prepared dataset root, e.g. an absolute path to yolojack.
-path: tt100k  # under the Ultralytics datasets_dir
-train: images/train  # 4,838 images
-val: images/val      # 3,014 images from the official test set
-test: images/test    # 1,191 images held out from the official training set
+path: datasets/tt100k
+train: images/train
+val: images/val
+test: images/test
 
 nc: 130  # 类别数量
 

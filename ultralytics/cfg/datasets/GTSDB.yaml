@@ -1,6 +1,7 @@
-train: datasets/gtsdb/train
-val: datasets/gtsdb/val
-test: datasets/gtsdb/test
+path: datasets/gtsdb
+train: images/train
+val: images/val
+test: images/test
 
 nc: 43  # 类别数量
 

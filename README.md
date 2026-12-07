@@ -143,11 +143,7 @@ The training, distillation, and evaluation commands below use:
 - `ultralytics/cfg/datasets/GTSDB.yaml`
 - `ultralytics/cfg/datasets/tt100k.yaml`
 
-After preparing both datasets, copy the generated YAML files to the configuration paths used by the commands below. Run this from the project root:
-
-```bash
-python -c "from shutil import copyfile; copyfile('datasets/gtsdb/gtsdb.yaml', 'ultralytics/cfg/datasets/GTSDB.yaml'); copyfile('datasets/tt100k/tt100k.yaml', 'ultralytics/cfg/datasets/tt100k.yaml')"
-```
+After preparing the datasets in their default locations, run the commands below from the project root. For a custom output directory, pass the generated YAML file with `--data`.
 
 These configurations contain the dataset root, class names, and paths to `images/train`, `images/val`, and `images/test`.
 
