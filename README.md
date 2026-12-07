@@ -36,16 +36,18 @@ ECAFA-YOLO/
 
 ## Supplementary materials and pretrained models
 
-Download [ECAFA-YOLO Supplementary Materials from Google Drive](https://drive.google.com/file/d/1IUi6OOLZxmTx5NPoAt1LkdY374ns2U0K/view?usp=drive_link). The package contains experimental records and pretrained checkpoints for **TT100K** and **GTSDB**:
+Download the model weights and degraded test images from the [ECAFA-YOLO supplementary materials on Google Drive](https://drive.google.com/drive/folders/1pj09W2AJC1CojzHJUUMu2OmJo6niTXuG?usp=sharing).
 
-- `Experimental_Results/`: training configurations (`args.yaml`) and epoch-wise training/validation results (`results.csv`).
-- `Models/`: best checkpoints for YOLOv11, YOLOv11 + CAFA, YOLOv11 + E-ASFF, ECAFA-YOLO, ECAFA-YOLO + KD, and the YOLO11x-based distillation teacher.
-- `README.md`: the correspondence between the folders and the paper's models, software versions, and evaluation examples.
+- `ECAFA-YOLO_TT100K_weights.zip` contains 17 trained checkpoints and the TT100K distillation teacher.
+- `ECAFA-YOLO_GTSDB_weights.zip` contains 17 trained checkpoints and the GTSDB distillation teacher.
+- `test_images_degraded.rar` contains the TT100K images used for the [controlled degradation experiments](#tt100k-degraded-test-images).
 
-After downloading and extracting the package, place `ECAFA-YOLO-Supplementary-Materials/` in the project root. Readers can use the checkpoints with this repository and the prepared datasets to run inference and evaluate the proposed method. For example, evaluate the TT100K model trained with knowledge distillation:
+Extract the weight ZIPs into the project root. Each archive preserves the `experimental_results/` directory structure and places the weights alongside the training configurations, logs, plots, and test metrics in [`experimental_results/`](experimental_results/).
+
+For example, evaluate the TT100K ECAFA-YOLO+KD checkpoint used for the seed 42 student:
 
 ```bash
-python val.py --weights ECAFA-YOLO-Supplementary-Materials/Models/TT100K/ECAFA_YOLO_KD_best.pt --data ultralytics/cfg/datasets/tt100k.yaml --split test --device 0
+python val.py --weights experimental_results/TT100K/ECAFA-YOLO_KD/seed42/weights/best.pt --data ultralytics/cfg/datasets/tt100k.yaml --split test --device 0
 ```
 
 ## Data availability and downloads
