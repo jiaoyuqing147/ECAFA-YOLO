@@ -13,6 +13,7 @@ The image and label directories use the following splits:
 
 import argparse
 import json
+import math
 import shutil
 from pathlib import Path
 
@@ -109,7 +110,10 @@ def prepare(source, output=DEFAULT_OUTPUT, annotations=None):
             for obj in objects:
                 box = obj["bbox"]
                 x1, y1, x2, y2 = (float(box[k]) for k in ("xmin", "ymin", "xmax", "ymax"))
-                if not (0 <= x1 < x2 <= width and 0 <= y1 < y2 <= height):
+                # Edge-crossing signs retain their annotated extent in the study labels.
+                if not all(math.isfinite(v) for v in (x1, y1, x2, y2)) or not (
+                    max(x1, 0) < min(x2, width) and max(y1, 0) < min(y2, height)
+                ):
                     raise ValueError(f"Invalid box in {source_image}: {box}")
                 class_id = remap[obj["category"]]
                 rows.append(f"{class_id} {(x1+x2)/2/width:.6f} {(y1+y2)/2/height:.6f} {(x2-x1)/width:.6f} {(y2-y1)/height:.6f}")

@@ -22,6 +22,7 @@ def parse_args():
     parser.add_argument("--lr0", type=float, default=0.01)
     parser.add_argument("--project", default="runs/distill")
     parser.add_argument("--name", default="ecafa_kd")
+    parser.add_argument("--cache", action="store_true", help="Cache dataset images in RAM")
     parser.add_argument("--no-amp", action="store_true")
     return parser.parse_args()
 
@@ -52,8 +53,8 @@ def main():
         epochs=args.epochs, imgsz=args.imgsz, batch=args.batch,
         device=args.device, workers=args.workers, patience=args.patience,
         optimizer=args.optimizer, lr0=args.lr0, seed=args.seed,
-        cache=False, amp=not args.no_amp, project=args.project, name=args.name,
-        single_cls=False, close_mosaic=10,
+        cache=args.cache, amp=not args.no_amp, project=args.project, name=args.name,
+        single_cls=False, mosaic=0.0, close_mosaic=10,
     )
 
 

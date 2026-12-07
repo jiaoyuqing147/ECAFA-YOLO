@@ -89,7 +89,7 @@ datasets/tt100k/
 └── tt100k.yaml
 ```
 
-The prepared dataset contains 130 categories, with 4,838 training images, 3,014 validation images, and 1,191 test images. Image and label folders are created automatically. The script also saves the actual split counts in `split_summary.json`.
+The prepared dataset contains 130 categories, with 4,838 training images, 3,014 validation images, and 1,191 test images. For the 57 retained boxes that extend beyond an image edge, the script uses the original annotated coordinates to compute the normalized YOLO labels. It saves the final counts in `split_summary.json`.
 
 ### GTSDB
 
@@ -118,6 +118,8 @@ The single script follows the original five-step full-900-image preparation work
 Use the full release rather than the smaller training-only archive. The local prepared dataset checked against this workflow contains 524 training, 108 validation, and 109 test images. The resulting split sizes and missing classes, if any, are recorded in `split_summary.json`.
 
 ### Preparation outputs
+
+The [published split lists and class mappings](dataset_splits/) give the exact image IDs and class order used in the experiments for both datasets.
 
 By default, both scripts write **inside this project**, regardless of the terminal's current directory:
 
@@ -151,7 +153,7 @@ These configurations contain the dataset root, class names, and paths to `images
 
 ## Training
 
-Run the commands from the repository root after synchronizing the dataset configurations as described above. Each dataset has four model configurations below. Experiment names are distinct so their checkpoints can be compared separately.
+After preparing the datasets, run the commands below from the repository root.
 
 ### TT100K
 
@@ -228,32 +230,30 @@ No pretrained ECAFA-YOLO weights are automatically downloaded by these scripts.
 
 Use `train_distill.py` on either dataset. The teacher stays frozen in evaluation mode. The student receives gradients from both the detection loss and the channel-wise distillation loss at the eight selected feature layers.
 
-For the three-seed experiments, use the supervised student trained with the corresponding seed (0, 1, or 42) and the teacher for the same dataset. Use a distinct output name for each run.
+The published runs pair an ECAFA-YOLO-x teacher with an ECAFA-YOLO-n student from the same dataset. After extracting the [weight archives](#supplementary-materials-and-pretrained-models), use the supervised student checkpoint for the desired seed (0, 1, or 42). The following commands reproduce the training settings for the seed 0 students:
 
-First train a teacher and a student on the same prepared dataset and class mapping. The intended pair is ECAFA-YOLO-x as teacher and ECAFA-YOLO-n as student.
+```bash
+python train_distill.py --data ultralytics/cfg/datasets/GTSDB.yaml --teacher experimental_results/GTSDB/ECAFA-YOLO_KD/teacher.pt --student experimental_results/GTSDB/ECAFA-YOLO/seed0/weights/best.pt --seed 0 --patience 0 --device 0 --name gtsdb_ecafa_kd_seed0
+python train_distill.py --data ultralytics/cfg/datasets/tt100k.yaml --teacher experimental_results/TT100K/ECAFA-YOLO_KD/teacher.pt --student experimental_results/TT100K/ECAFA-YOLO/seed0/weights/best.pt --seed 0 --patience 0 --cache --device 0 --name tt100k_ecafa_kd_seed0
+```
 
-For example, train the GTSDB teacher (`--scale x`) and use the supervised student from the previous section:
+For seed 1, change the student directory and output name from `seed0` to `seed1` and use `--seed 1`. Both seed 0 and seed 1 runs use `--patience 0` to disable early stopping. TT100K uses RAM caching for these two runs. The seed 42 student runs on both datasets use `--patience 50` with caching disabled. The GTSDB seed 42 run records `--seed 42`. For TT100K, the archived configuration identifies the seed 42 student but does not record a separate distillation-stage seed.
+
+To train a new teacher on either dataset:
 
 ```bash
 python train.py --data ultralytics/cfg/datasets/GTSDB.yaml --model ultralytics/cfg/models/11/yolo11-CAFA-EASFFHead.yaml --scale x --epochs 200 --batch 16 --device 0 --name gtsdb_teacher
-python train_distill.py --data ultralytics/cfg/datasets/GTSDB.yaml --teacher runs/train/gtsdb_teacher/weights/best.pt --student runs/train/gtsdb_ecafa/weights/best.pt --epochs 200 --batch 16 --device 0 --name gtsdb_ecafa_kd
-```
-
-For TT100K, prepare a teacher in the same way and pass the corresponding checkpoints:
-
-```bash
 python train.py --data ultralytics/cfg/datasets/tt100k.yaml --model ultralytics/cfg/models/11/yolo11-CAFA-EASFFHead.yaml --scale x --epochs 200 --batch 16 --device 0 --name tt100k_teacher
-python train_distill.py --data ultralytics/cfg/datasets/tt100k.yaml --teacher runs/train/tt100k_teacher/weights/best.pt --student runs/train/tt100k_ecafa/weights/best.pt --epochs 200 --batch 16 --device 0 --name tt100k_ecafa_kd
 ```
 
 The student can also start from a YAML by replacing `--student` with `ultralytics/cfg/models/11/yolo11-CAFA-EASFFHead.yaml --scale n`. A `.pt` student initializes from its saved weights; omit `--scale` in that case. Checkpoints must use the same dataset class order. Use `--device 0` to select the first GPU.
 
-Defaults follow the original GTSDB distillation script: 200 epochs, batch size 16, input size 640, SGD, early-stopping patience 50, and `close_mosaic=10`. Cache is disabled and AMP is enabled; use `--no-amp` to disable it. Other KD settings are controlled by the existing trainer implementation.
+Distillation uses a maximum of 200 epochs, batch size 16, 640 × 640 inputs, SGD, and AMP by default. Mosaic augmentation is disabled throughout (`mosaic=0.0`) in all six runs.
 
 KD results are saved under `runs/distill/<name>/`. Evaluate the trained student using `weights/best.pt` with the same `val.py`:
 
 ```bash
-python val.py --weights runs/distill/gtsdb_ecafa_kd/weights/best.pt --data ultralytics/cfg/datasets/GTSDB.yaml --split test --device 0 --name gtsdb_ecafa_kd_test
+python val.py --weights runs/distill/gtsdb_ecafa_kd_seed0/weights/best.pt --data ultralytics/cfg/datasets/GTSDB.yaml --split test --device 0 --name gtsdb_ecafa_kd_seed0_test
 ```
 
 ## Validation and test evaluation
@@ -320,7 +320,7 @@ data.update(path=root.as_posix(), train="images/train", val="images/val", test=f
 Evaluate the trained student on that condition:
 
 ```bash
-python val.py --weights runs/distill/tt100k_ecafa_kd/weights/best.pt --data datasets/tt100k/test_fog.yaml --split test --device 0 --name tt100k_fog
+python val.py --weights experimental_results/TT100K/ECAFA-YOLO_KD/seed42/weights/best.pt --data datasets/tt100k/test_fog.yaml --split test --device 0 --name tt100k_fog
 ```
 
 Change `condition` and the evaluation YAML/output name for the other six conditions. Use the same checkpoint and evaluation settings for clean and degraded tests. The labels must retain the same file stems as the degraded images; keep separate `labels/<condition>/` directories so Ultralytics can locate them from `images/<condition>/`.
