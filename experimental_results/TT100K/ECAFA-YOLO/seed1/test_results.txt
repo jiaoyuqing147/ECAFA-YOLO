@@ -1,0 +1,9 @@
+Dataset: TT100K
+Model: ECAFA-YOLO
+Seed directory: seed1
+images: 1191
+instances: 3350
+precision: 0.7277659887455964
+recall: 0.46613906532053373
+mAP50: 0.5688443511646815
+mAP50-95: 0.45180794505513927

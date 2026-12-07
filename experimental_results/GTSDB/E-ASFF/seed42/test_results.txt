@@ -1,0 +1,9 @@
+Dataset: GTSDB
+Model: E-ASFF
+Seed directory: seed42
+images: 109
+instances: 169
+precision: 0.6096887263393885
+recall: 0.3986179271755265
+mAP50: 0.4376154545300157
+mAP50-95: 0.3633146061961337

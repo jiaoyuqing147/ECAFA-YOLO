@@ -1,0 +1,9 @@
+Dataset: GTSDB
+Model: CAFA
+Seed directory: seed0
+images: 109
+instances: 169
+precision: 0.4524796192061884
+recall: 0.4101815349835299
+mAP50: 0.39306007848581737
+mAP50-95: 0.32296442789601454

@@ -1,0 +1,9 @@
+Dataset: GTSDB
+Model: ECAFA-YOLO
+Seed directory: seed1
+images: 109
+instances: 169
+precision: 0.4692479318488068
+recall: 0.5395562404112494
+mAP50: 0.4566684643439454
+mAP50-95: 0.3904365904131272

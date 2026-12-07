@@ -1,0 +1,9 @@
+Dataset: GTSDB
+Model: YOLO11n
+Seed directory: seed42
+images: 109
+instances: 169
+precision: 0.4885590256390925
+recall: 0.46929951463607544
+mAP50: 0.3860145619908606
+mAP50-95: 0.30423817306186784

@@ -1,0 +1,9 @@
+Dataset: TT100K
+Model: YOLO11n
+Seed directory: seed42
+images: 1191
+instances: 3350
+precision: 0.6848180115180007
+recall: 0.36468170872462347
+mAP50: 0.4589693028693181
+mAP50-95: 0.36303962139070434

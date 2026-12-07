@@ -1,0 +1,9 @@
+Dataset: TT100K
+Model: E-ASFF
+Seed directory: seed1
+images: 1191
+instances: 3350
+precision: 0.6729949769596232
+recall: 0.4186970075879642
+mAP50: 0.4872905625323905
+mAP50-95: 0.3836088178373029

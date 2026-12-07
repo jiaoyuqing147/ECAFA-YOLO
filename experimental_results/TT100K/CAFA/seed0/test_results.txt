@@ -1,0 +1,9 @@
+Dataset: TT100K
+Model: CAFA
+Seed directory: seed0
+images: 1191
+instances: 3350
+precision: 0.5731269074780103
+recall: 0.45362607132791516
+mAP50: 0.4857406727698509
+mAP50-95: 0.37919432590822455
